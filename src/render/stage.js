@@ -89,7 +89,10 @@ vec3 skyColor(vec2 uv){
   float hx = (uv.x - .5) * uAspect;
   float band = exp(-.5 * hy * hy) * (.35 + .65 * exp(-hx * hx * 1.6));
   vec3 bandCol = mix(uHaze, prismTint(clamp(hx * 1.4, -1., 1.)) * .05, .25);
-  col += bandCol * band * pulse * (.85 + .3 * uEnergy);
+  col += bandCol * band * pulse * (1.15 + .45 * uEnergy);
+  // faint floor glow off-field below the horizon so the side wedges are a lit stage floor, not a void
+  float fl = smoothstep(0., .45, -above) * (1. - smoothstep(.45, .95, -above));
+  col += uBg1 * .55 * fl * (1. - fieldMask(uv, .0)) * (.9 + .2 * uEnergy);
   // razor-thin horizon line through the vanishing point (the stage floor edge), brightest behind the field
   float hl = clamp(1. - abs(above) / (1.2 * uPx), 0., 1.) * exp(-hx * hx * .9);
   col += uHaze * hl * 1.6 * pulse;
@@ -114,7 +117,7 @@ vec3 skyColor(vec2 uv){
     vec3 tc = mix(prismTint(sin(uTime * .21 + fi * 1.3 + pn * .35)), vec3(.75, .78, 1.), .35);
     sh += tc * beam * op;
   }
-  col += sh * 1.5 * smoothstep(uVP.y - .01, uVP.y + .16, uv.y) * pulse * (.85 + .3 * uLow);
+  col += sh * 2.6 * smoothstep(uVP.y - .01, uVP.y + .16, uv.y) * pulse * (.85 + .3 * uLow);
   // bokeh: one loose band of 11 big, very soft discs behind the far end of the field (mid-background), kept
   // inside the central 44% of the width so they never sit behind the score / life HUD corners
   vec3 bok = vec3(0.);
@@ -131,7 +134,7 @@ vec3 skyColor(vec2 uv){
     bok += bc * disc * mix(.05, .085, h2) * (.85 + .3 * uHigh);
   }
   float onField = fieldMask(uv, .0);
-  col += bok * .45 * smoothstep(uVP.y - .01, uVP.y + .05, uv.y) * (1. - .6 * onField);
+  col += bok * .75 * smoothstep(uVP.y - .01, uVP.y + .05, uv.y) * (1. - .6 * onField);
   // below the judgment line: dark bg1 apron (never a black void)
   float pxU = (uJudgeY - uv.y) / uPx;
   col = mix(col, uBg1 * .45, smoothstep(0., 90., pxU) * .5);

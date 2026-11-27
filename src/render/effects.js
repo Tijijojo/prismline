@@ -48,8 +48,8 @@ const F_RING = 0, F_POOL = 1, F_PILLAR = 2, F_LINE = 3, F_FOOT = 4, F_SWEEP = 5,
 const P_PRISM = 1, P_GOLD = 2, P_NOCORE = 4, P_GREAT = 8, P_GOOD = 16, P_SOFT = 32;
 
 // column peak heights in LANE SPANS (judge line -> far end of the lane)
-const H_TAP = 0.45, H_CRIT = 0.65, K_GREAT = 0.6, K_GOOD = 0.25;
-const LIFE_PERFECT = 0.38, LIFE_GREAT = 0.3, LIFE_GOOD = 0.18;   // body = 62% (235ms / 185ms) + afterglow beam
+const H_TAP = 0.85, H_CRIT = 1.1, K_GREAT = 0.65, K_GOOD = 0.25;
+const LIFE_PERFECT = 0.5, LIFE_GREAT = 0.4, LIFE_GOOD = 0.18;   // body = 62% (235ms / 185ms) + afterglow beam
 const HOLD_H = 0.35;         // sustained hold column (lane spans)
 
 // Linear note-type tints (body keeps its hue; only the foot goes white-hot).
@@ -445,7 +445,7 @@ void main(){
     float rp = clamp(t / riseT, 0.0, 1.0);
     float rise = great > 0.5 ? easeOutCubic(rp) : easeOutExpo(rp);
     float cT = clamp((t - riseT) / max(bl - riseT, 0.03), 0.0, 1.0);
-    float fall = great > 0.5 ? easeInOutSine(cT) : cT * cT;              // top collapses (ease-in)
+    float fall = great > 0.5 ? easeInOutSine(cT) : cT * cT * cT;              // top collapses (ease-in)
     float top = max(rise * (1.0 - fall), 0.0);                            // live top, in peak units
     float fade = 1.0 - smoothstep(0.25, 1.0, t / bl);
     // ---- width: spawn 1.15x -> 1.0x (back-out, 120ms); GREAT settles to 0.92x; taper to 70% at the peak
@@ -460,7 +460,7 @@ void main(){
     // dome-shaped, feathered top: the edges end lower than the core, so there is never a flat cut
     float s = vV / max(top, 1e-3) + 0.22 * u * u;
     float topFade = 1.0 - smoothstep(0.5, 1.0, s);
-    float vert = mix(0.24, 1.0, 1.0 - smoothstep(0.12, 0.6, v)) * topFade * step(-0.02, vV);
+    float vert = mix(0.42, 1.0, 1.0 - smoothstep(0.2, 0.8, v)) * topFade * step(-0.02, vV);
     float base = exp(-v * 7.0);
     // ---- cross-section
     float body = colBody(au);
@@ -476,7 +476,7 @@ void main(){
     tint = mix(tint, sheen, 0.5 * prism);
     // light filaments: faint vertical streaks (per-hit seed) that drift slightly as the light rises -> beam, not glass
     float fil = 0.8 + 0.2 * sin(u * 17.0 + vSeed * 40.0 + v * 1.5) * sin(u * 6.3 - vSeed * 23.0 - v * 2.5);
-    vec3 rgb = tint * (body * mix(0.26, 0.58, inner) * fil) * vert;
+    vec3 rgb = tint * (body * mix(0.32, 0.66, inner) * fil) * vert;
     vec3 hotCol = mix(vec3(1.5), vec3(1.6, 1.45, 1.05), gold);
     // core: white-hot for PERFECT, tinted & weaker for GREAT/GOOD
     rgb += mix(mix(col, vec3(1.3), 0.35) * 0.55, hotCol * 1.25, prism) * core * vert * (1.0 - 0.3 * soft);

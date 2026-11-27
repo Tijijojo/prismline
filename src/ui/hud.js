@@ -317,7 +317,8 @@ export function createHUD(api = {}) {
     let pos = 'top', cx = W / 2, cy = 0;
     // 1) landscape: large combo in the left gutter beside the far half of the field, under the score block,
     //    when the gutter at the box's lowest row fits it with >= 24px clearance on both sides.
-    if (!portrait) {
+    // Side-gutter placement disabled: a huge combo beside the field competed with the notes.
+    if (false && !portrait) {
       measure('side');
       const sy = Math.max(fyPx + span * .36, scoreBottom + clear * 2 + ch / 2), yb = sy + ch / 2;
       const gut = railL(yb) - padL;
