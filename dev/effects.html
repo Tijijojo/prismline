@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PRISMLINE dev - effects</title><link rel="icon" href="data:,">
+<style>html,body{margin:0;height:100%;background:#0b0820;overflow:hidden}canvas{display:block}
+#hud{position:fixed;left:12px;top:10px;font:12px system-ui;color:#bfe9ff;opacity:.6;pointer-events:none}</style>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js", "three/addons/": "../vendor/jsm/" } }</script>
+</head><body>
+<div id="hud"></div>
+<script type="module">
+// Params:
+//   kind = all (cycle) | perfect | great | good | bad | critical | flick | trace | wide | hold | milestone | row
+//   at=<sec>    fire once, advance exactly <sec> of effect time, then freeze (deterministic screenshots)
+//   post=0      bypass post-processing; fxmask / spmask = debug bitmasks of fx/spark layers
+//   bare=1      use a plain dark plane instead of the real stage
+import * as THREE from 'three';
+import { Effects } from '../src/render/effects.js';
+window.__errors = [];
+window.addEventListener('error', e => window.__errors.push(String(e.message)));
+const Q = new URLSearchParams(location.search);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 2000);
+
+let stage;
+if (Q.get('bare') !== '1') {
+  try {
+    const { Stage } = await import('../src/render/stage.js');
+    stage = new Stage(renderer, scene, camera);
+    stage.hitColumns = false;   // same as main.js: effects.js owns the one light-column implementation
+    stage.setSong?.({ bpm: 128, offset: 0, sections: [{ start: 0, end: 999, energy: 0.7 }] });
+  } catch (e) { console.warn('stage unavailable, using stub', e); stage = null; }
+}
+if (!stage) {
+  // tiny local stub: dark lane plane + laneToX (edge coordinate, 0..12)
+  const LW = 0.5;
+  stage = { laneToX: l => (l - 6) * LW, update() {}, resize(w, h) { camera.fov = 40; camera.position.set(0, 4.2, 6.5); camera.lookAt(0, 0, -9); } };
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(6, 40), new THREE.MeshBasicMaterial({ color: 0x0d0a26 }));
+  plane.rotation.x = -Math.PI / 2; plane.position.z = -18; scene.add(plane);
+  scene.background = new THREE.Color(0x05040f);
+}
+
+const fx = new Effects(renderer, scene, camera, stage);
+window.__game = { effects: fx, stage };
+if (Q.get('post') === '0') fx.enabled = false;
+if (Q.has('fxmask')) fx.fxMask = +Q.get('fxmask');
+if (Q.has('spmask')) fx.sparkMask = +Q.get('spmask');
+function resize() { fx.resize(innerWidth, innerHeight); stage.setupCamera ? stage.setupCamera(innerWidth / innerHeight) : stage.resize(innerWidth, innerHeight); }
+addEventListener('resize', resize); resize();
+
+const kind = Q.get('kind') || 'all';
+const at = Q.has('at') ? +Q.get('at') : null;
+const hud = document.getElementById('hud');
+const X = (lane, w) => stage.laneToX(lane + w / 2);       // note centre
+
+// exactly the gameplay call path (main.js wireJudge): effects.burst + stage.hit (lane glow / judge pulse)
+function hit(lane, w, grade, kind, dir) {
+  fx.burst(X(lane, w), grade, kind, w, kind === 'critical', dir);
+  if (stage.hit) stage.hit(lane, w, kind, grade, 0);
+}
+function fire(k) {
+  switch (k) {
+    case 'row':
+      hit(0, 2, 'perfect', 'tap');
+      hit(2, 2, 'great', 'tap');
+      hit(4, 2, 'good', 'tap');
+      hit(6, 3, 'perfect', 'critical');
+      hit(10, 2, 'perfect', 'flick', 'right');
+      break;
+    case 'milestone': fx.milestone(+(Q.get('n') || 100)); break;
+    case 'hold': break;
+    case 'critical': hit(4, 4, 'perfect', 'critical'); break;
+    case 'flick': hit(4, 3, 'perfect', 'flick', Q.get('dir') || 'left'); break;
+    case 'trace': hit(5, 2, 'perfect', 'trace'); break;
+    case 'wide': hit(0, 12, 'perfect', 'tap'); break;
+    default: hit(4, 3, k, 'tap');
+  }
+}
+const seq = ['perfect', 'great', 'good', 'critical', 'flick', 'row', 'milestone', 'wide'];
+let clock = 0, nextFire = 0.3, seqI = 0, frozen = false, fired = false, simT = 0, songT = 4;
+let last = performance.now(), frames = 0, fpsT = 0, fps = 0;
+function holds() { fx.holdSpark(X(2, 2)); fx.holdSpark(X(8, 3)); }
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05); last = now;
+  frames++; fpsT += dt; if (fpsT > 0.5) { fps = frames / fpsT; frames = 0; fpsT = 0; }
+  if (at != null) {
+    if (!fired) { stage.update(songT, 0.016); fire(kind); fired = true; }
+    if (!frozen) {
+      const step = 1 / 120;
+      while (simT < at - 1e-6) { if (kind === 'hold') holds(); songT += step; stage.update(songT, step); fx.update(step); simT += step; }
+      frozen = true;
+    } else fx.update(0);
+    stage.update(songT, 0);
+  } else {
+    clock += dt; songT += dt;
+    const k = kind === 'all' ? null : kind;
+    if (clock > nextFire) { fire(k || seq[seqI++ % seq.length]); nextFire = clock + (k ? 0.9 : 0.8); }
+    if (kind === 'hold' || (!k && Math.floor(clock) % 5 < 2)) holds();
+    stage.update(songT, dt);
+    fx.update(dt);
+  }
+  fx.render();
+  hud.textContent = `effects dev · ${kind} · ${fps.toFixed(0)} fps`;
+  if (!window.__ready && frames > 1) window.__ready = true;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body></html>

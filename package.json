@@ -1,0 +1,17 @@
+{
+  "name": "scratch-2026-11-20-51b85c",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "puppeteer-core": "^23.10.0",
+    "three": "^0.170.0"
+  }
+}

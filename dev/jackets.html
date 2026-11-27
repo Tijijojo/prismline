@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#07061a;display:flex;flex-wrap:wrap;gap:12px;padding:12px;align-items:flex-start">
+<script type="module">
+import { renderJacket } from '../src/ui/theme.js'; import { SONGS } from '../src/audio/music.js';
+for (const s of SONGS) { const c = renderJacket(s.jacket, 512); c.style.width = '360px'; document.body.appendChild(c); }
+const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:10px;width:100%';
+for (const s of SONGS) { const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').drawImage(renderJacket(s.jacket, 512), 0, 0, 64, 64); row.appendChild(c); }
+for (const m of ['halo', 'facets']) { const c = renderJacket({ hueA: 120, hueB: 200, motif: m }, 512); c.style.width = '64px'; row.appendChild(c); }
+document.body.appendChild(row);
+window.__ready = true;
+</script>

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PRISMLINE dev — notes</title>
+<link rel="icon" href="data:,">
+<style>html,body{margin:0;height:100%;background:#0b0820;overflow:hidden}canvas{display:block}
+#hud{position:fixed;left:12px;top:10px;font:12px/1.4 system-ui;color:#9fb3ff;opacity:.8}</style>
+<script>
+  // ?real=1 uses the real stage.js constants; default stubs stage.js with a dev stand-in.
+  const real = new URLSearchParams(location.search).get('real') === '1';
+  const imports = { three: '../vendor/three.module.js', 'three/addons/': '../vendor/jsm/' };
+  if (!real) imports['../src/render/stage.js'] = './notes-stage-stub.js';
+  const s = document.createElement('script'); s.type = 'importmap'; s.textContent = JSON.stringify({ imports });
+  document.currentScript.after(s);
+</script>
+</head><body>
+<div id="hud"></div>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Stage as StubStage } from './notes-stage-stub.js';
+import { NoteRenderer } from '../src/render/notes.js';
+
+window.__errors = [];
+addEventListener('error', (e) => window.__errors.push(String(e.message)));
+const Q = new URLSearchParams(location.search);
+const T = +(Q.get('t') ?? 10);
+const freeze = Q.get('freeze') !== '0';
+const settings = { noteSpeed: +(Q.get('speed') ?? 14), noteSize: +(Q.get('size') ?? 1) };
+
+const renderer = new THREE.WebGLRenderer({ canvas: undefined, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.05, 200);
+const REAL = Q.get('real') === '1';
+const Stage = REAL ? (await import('../src/render/stage.js')).Stage : StubStage;
+const stage = new Stage(renderer, scene, camera);
+
+// ---- handcrafted chart around T=10 --------------------------------------------------------
+let id = 0;
+const N = (o) => ({ id: id++, critical: false, width: 3, ...o });
+const notes = [
+  N({ type: 'tap', time: 9.86, lane: 9, width: 3, _miss: true }),           // missed, sliding past the line
+  N({ type: 'hold', time: 9.3, lane: 4, width: 3, hold: [
+      { time: 9.3, lane: 4, width: 3, ease: 'out' }, { time: 10.7, lane: 7, width: 3, ease: 'in' },
+      { time: 11.6, lane: 3, width: 4, ease: 'linear' }, { time: 12.2, lane: 3, width: 4 }] }),   // being held
+  N({ type: 'tap', time: 10.2, lane: 0, width: 3 }),
+  N({ type: 'flick', time: 10.2, lane: 9, width: 3, dir: 'up' }),
+  N({ type: 'tap', time: 10.5, lane: 0, width: 4, critical: true }),
+  N({ type: 'trace', time: 10.65, lane: 9, width: 2 }),
+  N({ type: 'trace', time: 10.8, lane: 10, width: 2 }),
+  N({ type: 'trace', time: 10.95, lane: 9, width: 2, critical: true }),
+  N({ type: 'flick', time: 11.0, lane: 0, width: 3, dir: 'left' }),
+  N({ type: 'tap', time: 11.25, lane: 8, width: 2 }),
+  N({ type: 'tap', time: 11.4, lane: 0, width: 2 }),
+  N({ type: 'tap', time: 11.4, lane: 9, width: 3 }),
+  N({ type: 'flick', time: 11.65, lane: 7, width: 4, dir: 'right', critical: true }),
+  N({ type: 'hold', time: 11.8, lane: 0, width: 3, tailFlick: true, dir: 'up', hold: [
+      { time: 11.8, lane: 0, width: 3, ease: 'in' }, { time: 12.6, lane: 2, width: 2 }] }),
+  N({ type: 'tap', time: 11.8, lane: 9, width: 3 }),
+  N({ type: 'hold', time: 12.1, lane: 8, width: 3, critical: true, hold: [
+      { time: 12.1, lane: 8, width: 3, ease: 'out' }, { time: 13.0, lane: 6, width: 4 }] }),
+  N({ type: 'tap', time: 12.35, lane: 4, width: 3 }),
+  N({ type: 'flick', time: 12.6, lane: 5, width: 2, dir: 'up' }),
+];
+notes.sort((a, b) => a.time - b.time);
+const chart = { songId: 'dev', difficulty: 'expert', level: 30, notes, totalCombo: notes.length };
+const nr = new NoteRenderer(scene, stage, chart, settings);
+
+// minimal autoplay judge: hit everything on time except notes flagged _miss
+const judged = new Set(), tailed = new Set();
+function judgeTo(t) {
+  for (const n of notes) {
+    if (!judged.has(n) && t >= n.time + (n._miss ? 0.07 : 0)) { judged.add(n); nr.onJudge(n, n._miss ? 'miss' : 'perfect'); }
+    if (n.type === 'hold' && judged.has(n) && !tailed.has(n) && t >= n.hold[n.hold.length - 1].time) { tailed.add(n); nr.onJudge(n, 'perfect'); }
+  }
+}
+for (let t = T - 3; t < T; t += 1 / 60) { judgeTo(t); nr.update(t); }
+judgeTo(T); nr.update(T);
+
+let composer = null;
+if (Q.get('bloom') !== '0') {
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.5, 0.72));
+  composer.addPass(new OutputPass());
+}
+const render = () => { composer ? composer.render() : renderer.render(scene, camera); nr.render(renderer, camera); };
+const hud = document.getElementById('hud');
+let songT = T, last = performance.now(), frames = 0, acc = 0;
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!freeze) { songT += dt; if (songT > 13.6) { songT = T - 2; nr.reset(); judged.clear(); tailed.clear(); } judgeTo(songT); }
+  stage.update && stage.update(songT, dt, 0.6);
+  const t0 = performance.now(); nr.update(songT); acc += performance.now() - t0; frames++;
+  if (frames % 30 === 0) { hud.textContent = `t=${songT.toFixed(2)}  bodies=${nr.visibleCount}  update ${(acc / 30).toFixed(3)}ms`; acc = 0; }
+  render();
+  requestAnimationFrame(loop);
+}
+stage.update && stage.update(songT, 1 / 60, 0.6); render(); render();
+requestAnimationFrame(() => { window.__ready = true; requestAnimationFrame(loop); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer && composer.setSize(innerWidth, innerHeight); });
+window.__notes = nr;
+</script>
+</body></html>

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>PRISMLINE — UI dev</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;800&family=Outfit:wght@300;400;600;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../src/ui/ui.css">
+<style>
+  /* stand-in for the WebGL scene */
+  #fake { position: fixed; inset: 0; overflow: hidden;
+    background: radial-gradient(ellipse 90% 60% at 50% 100%, #3a1a7a 0%, transparent 60%), radial-gradient(ellipse 60% 40% at 80% 20%, #4a1d6a 0%, transparent 70%), linear-gradient(180deg, #0b0820, #1a1045 60%, #2a1458); }
+  #fake .city { position: absolute; left: 0; right: 0; bottom: 30%; height: 18%; opacity: .55;
+    background: linear-gradient(90deg, transparent 0 3%, #120a30 3% 7%, transparent 7% 9%, #160c3a 9% 12%, transparent 12% 15%, #120a30 15% 21%, transparent 21% 24%, #170d3d 24% 27%, transparent 27% 72%, #120a30 72% 76%, transparent 76% 79%, #170d3d 79% 85%, transparent 85% 88%, #120a30 88% 94%, transparent 94%);
+    -webkit-mask: linear-gradient(0deg, #000, transparent); }
+  #fake .lane { position: absolute; left: 50%; bottom: -5%; width: 70%; height: 80%; transform: translateX(-50%) perspective(500px) rotateX(58deg); transform-origin: 50% 100%;
+    background: repeating-linear-gradient(90deg, rgba(62,242,255,.22) 0 2px, rgba(20,14,60,.55) 2px calc(100%/12));
+    box-shadow: 0 0 60px rgba(62,242,255,.25); -webkit-mask: linear-gradient(0deg, #000 60%, transparent); }
+  #fake .jl { position: absolute; left: 22%; right: 22%; top: 80%; height: 4px; background: #fff; box-shadow: 0 0 20px #3ef2ff, 0 0 50px #ff4fd8; border-radius: 4px; }
+  #fake .n { position: absolute; height: 1.6%; border-radius: 6px; background: linear-gradient(#bffcff, #3ef2ff); box-shadow: 0 0 18px #3ef2ff; }
+  #fake:not(.play) .lane, #fake:not(.play) .jl, #fake:not(.play) .n { display: none; }
+</style>
+</head><body>
+<div id="fake"><div class="city"></div><div class="lane"></div><div class="jl"></div>
+  <div class="n" style="left:40%;width:9%;top:62%"></div><div class="n" style="left:53%;width:6%;top:48%;background:linear-gradient(#fff3c0,#ffcf4a);box-shadow:0 0 18px #ffcf4a"></div>
+  <div class="n" style="left:46%;width:5%;top:38%"></div></div>
+<div id="ui"></div>
+<script type="module">
+import { createUI } from '../src/ui/screens.js';
+import { DEFAULT_SETTINGS } from '../src/ui/theme.js';
+window.__errors = []; addEventListener('error', e => window.__errors.push(String(e.message)));
+const q = new URLSearchParams(location.search);
+const SONGS = [
+  { id: 'aurora', title: 'Aurora Thread', artist: 'Lumen Assembly', bpm: 128, duration: 134, jacket: { hueA: 190, hueB: 290, motif: 'rings' }, best: { expert: { score: 968420, fc: true } } },
+  { id: 'glass', title: 'Glasswing Overdrive', artist: 'NOVA//KITE', bpm: 174, duration: 151, jacket: { hueA: 320, hueB: 30, motif: 'shards' }, best: { expert: { score: 991230, ap: true } } },
+  { id: 'tide', title: 'Midnight Tidewave', artist: 'Harbor Static', bpm: 100, duration: 128, jacket: { hueA: 200, hueB: 160, motif: 'waves' } },
+  { id: 'sun', title: 'Neon Meridian', artist: 'Cassette Halo', bpm: 140, duration: 142, jacket: { hueA: 280, hueB: 340, motif: 'horizon' } },
+  { id: 'orb', title: 'Satellite Lullaby', artist: 'Mira & the Low Orbit', bpm: 92, duration: 160, jacket: { hueA: 250, hueB: 200, motif: 'orbit' } },
+  { id: 'eq', title: 'Pulse Cartography', artist: 'Voltage Garden', bpm: 160, duration: 138, jacket: { hueA: 160, hueB: 60, motif: 'bars' } },
+];
+const log = (...a) => console.log('[api]', ...a);
+const ui = createUI(document.getElementById('ui'), {
+  onStart: () => log('start'), onSelectSong: i => log('song', i), onSelectDiff: d => log('diff', d), onPlay: () => log('play'),
+  onBack: () => log('back'), onRetry: () => log('retry'), onSettings: () => log('settings'), onSettingsChange: s => log('settings', s), onPreview: i => log('preview', i), onPause: () => log('pause'),
+});
+window.ui = ui;
+const scr = q.get('screen') || 'title';
+await document.fonts.ready;
+const fake = document.getElementById('fake');
+if (scr === 'title') ui.showTitle();
+else if (scr === 'loading') ui.showLoading(+(q.get('p') ?? .62), 'Synthesizing audio…');
+else if (scr === 'select') ui.showSelect(SONGS, { index: +(q.get('song') ?? 1), difficulty: q.get('diff') || 'expert' });
+else if (scr === 'settings') { if (q.get('over')) ui.showSelect(SONGS, { index: 1, difficulty: 'expert' }); ui.showSettings({ ...DEFAULT_SETTINGS, speed: 8.5, offset: 12 }); if (q.get('cal')) document.querySelector('.cal-btn').click(); }
+else if (scr === 'pause') { fake.classList.add('play'); ui.showPlay({ title: SONGS[1].title, difficulty: 'expert', level: 27 }); ui.showPause({ title: SONGS[1].title }); }
+else if (scr === 'result') {
+  const r = q.get('rank') || 's';
+  const stats = r === 'a' ? { score: 912880, maxCombo: 412, perfect: 640, great: 121, good: 18, bad: 6, miss: 9, fast: 71, late: 83 }
+    : { score: 978412, maxCombo: 812, perfect: 790, great: 22, good: 0, bad: 0, miss: 0, fast: 9, late: 13, newRecord: true };
+  ui.showResult(stats, SONGS[1], { difficulty: 'expert', level: 27, totalCombo: 812 });
+} else if (scr === 'play') {
+  fake.classList.add('play');
+  ui.showPlay({ title: SONGS[1].title, artist: SONGS[1].artist, difficulty: 'expert', level: 27 });
+  const H = ui.hud;
+  let c = 0, sc = 0;
+  const target = +(q.get('combo') ?? 287);
+  const iv = setInterval(() => { c = Math.min(target, c + 37); sc = Math.min(912345, sc + 120000); H.setCombo(c); H.setScore(sc); if (c >= target) clearInterval(iv); }, 60);
+  H.setLife(+(q.get('life') ?? .82)); H.setProgress(.46);
+  const g = q.get('grade') || 'perfect';
+  setTimeout(() => {
+    if (q.get('banner') === 'fc') H.fullCombo(); else if (q.get('banner') === 'ap') H.allPerfect();
+    else { H.judge(g, q.get('fl') || (g === 'great' ? 'late' : null)); document.querySelectorAll('.hud-judge *').forEach(e => e.getAnimations().forEach(a => { a.pause(); a.currentTime = +(q.get('jt') || 260); })); }
+  }, 900);
+}
+setTimeout(() => { window.__ready = true; }, 400);
+</script>
+</body></html>

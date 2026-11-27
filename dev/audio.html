@@ -1,0 +1,209 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>PRISMLINE audio test</title><link rel="icon" href="data:,">
+<style>
+  body { margin: 0; background: #0b0820; color: #e9e6ff; font: 13px/1.4 system-ui, sans-serif; padding: 18px 22px; }
+  h1 { font-size: 18px; margin: 0 0 10px; color: #3ef2ff; letter-spacing: .08em; }
+  .song { margin: 10px 0 14px; }
+  .meta { display: flex; gap: 14px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+  .meta b { color: #ffd36e; }
+  .bad { color: #ff5a7a; font-weight: 700; }
+  .ok { color: #5dffc4; }
+  canvas { display: block; width: 100%; height: 86px; background: #120c33; border-radius: 6px; margin-top: 4px; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; color: #b9b3e6; margin: 6px 0; }
+  button { background: #1a1045; color: #fff; border: 1px solid #3ef2ff55; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+</style></head>
+<body>
+<h1>PRISMLINE · AUDIO</h1>
+<div id="check"></div>
+<div id="songs"></div>
+<pre id="clock"></pre>
+<script type="module">
+import { SONGS, renderSong, renderPreview, getBeatGrid, selfCheck } from '../src/audio/music.js';
+import { AudioEngine } from '../src/audio/engine.js';
+const q = new URLSearchParams(location.search);
+const report = window.__report = { selfCheck: null, songs: [], sfx: {}, clock: null, mainThread: {} };
+const chk = selfCheck(); report.selfCheck = chk;
+document.getElementById('check').innerHTML = `<div class="${chk.ok ? '' : 'bad'}">selfCheck: ${chk.ok ? 'OK' : 'FAIL'} · problems ${chk.problems.length} · warnings ${chk.warnings.length}</div><pre>${[...chk.problems, ...chk.warnings].join('\n')}</pre>`;
+const engine = new AudioEngine(); window.__engine = engine;
+await engine.init();
+const list = q.has('song') ? [SONGS[+q.get('song')]] : SONGS;
+const SC = { intro: '#3ef2ff', verse: '#5dffc4', pre: '#ffd36e', build: '#ffd36e', drop: '#ff4fd8', chorus: '#ff4fd8', break: '#7a6cff', bridge: '#9d7bff', outro: '#3ef2ff' };
+// main-thread responsiveness while rendering: longest gap between animation frames
+// (measured from the first frame after engine.init — the init's own synchronous hit-sound build is not a render cost)
+const lt = { maxGap: 0, last: 0, on: true };
+await new Promise((r) => requestAnimationFrame(() => { lt.last = performance.now(); r(); }));
+(function f() { const n = performance.now(); lt.maxGap = Math.max(lt.maxGap, n - lt.last); lt.last = n; if (lt.on) requestAnimationFrame(f); })();
+// preview-first: all 4 preview windows (render in their own worker)
+const pv0 = performance.now();
+const previews = await Promise.all(list.map((s) => renderPreview(s, engine.ctx, { cache: false }).then(() => ({ id: s.id, ms: Math.round(performance.now() - pv0), own: s.previewInfo.ms, lufs: s.previewInfo.lufs, tp: s.previewInfo.truePeakDb, t: s.previewInfo.timings }))));
+report.previews = previews;
+const all0 = performance.now();
+const bufs = await Promise.all(list.map((s) => renderSong(s, engine.ctx, { cache: false })));
+report.mainThread = { allSongsWallMs: Math.round(performance.now() - all0), maxFrameGapMs: Math.round(lt.maxGap) };
+lt.on = false;
+list.forEach((song, si) => {
+  const buf = bufs[si];
+  const info = song.renderInfo; const grid = getBeatGrid(song);
+  report.songs.push({ id: song.id, title: song.title, bpm: song.bpm, duration: +buf.duration.toFixed(2), ...info, beats: grid.beats.length });
+  const el = document.createElement('div'); el.className = 'song';
+  const bad = info.peak > 0.99;
+  const grBad = info.maxGRdb > 2 || info.limitedPct > 2; // master budget: limiter GR <= 2 dB on <= 2 % of samples
+  const secs = info.sections.map((s) => `${s.name} ${s.lu}`).join(' · ');
+  el.innerHTML = `<div class="meta"><b>${song.title}</b><span>${song.genre} · ${song.bpm} BPM · ${song.key}</span><span>${buf.duration.toFixed(1)} s</span>
+    <span class="${bad ? 'bad' : ''}">peak ${info.peak}</span><span>${info.lufs} LUFS</span><span>TP ${info.truePeakDb} dBTP</span><span>glue ${info.glue ? info.glue.avgDb : '?'} dB</span><span class="${grBad ? 'bad' : ''}">lim GR max ${info.maxGRdb} dB (${info.limitedPct}%)</span><span>clip ${info.clipPct}%</span><span>S/M ${info.sideMidDb} dB</span><span>${info.sampleRate} Hz · ${info.ir}</span>
+    <span>${info.worker ? 'worker' : 'MAIN THREAD'} ${info.ms} ms · main ${info.mainMs ?? '?'} ms</span><button>▶ play</button></div><canvas></canvas><pre>sections LU: ${secs}\nstems dB: ${JSON.stringify(info.stemsDb)}  timings: ${JSON.stringify(info.timings)}</pre>`;
+  document.getElementById('songs').append(el);
+  el.querySelector('button').onclick = () => engine.play(buf, song.previewStart);
+  const cv = el.querySelector('canvas'); const W = cv.width = 1500, H = cv.height = 86; const g = cv.getContext('2d');
+  const L = buf.getChannelData(0), R = buf.getChannelData(1); const per = Math.floor(L.length / W);
+  for (const s of song.sections) { const x0 = s.start / buf.duration * W, x1 = s.end / buf.duration * W; g.fillStyle = SC[s.name] + '18'; g.fillRect(x0, 0, x1 - x0, H); g.fillStyle = SC[s.name]; g.font = '10px system-ui'; g.fillText(s.name, x0 + 3, 11); }
+  for (let x = 0; x < W; x++) {
+    let pk = 0, ss = 0; for (let i = x * per; i < (x + 1) * per; i += 4) { const v = Math.abs(L[i]) > Math.abs(R[i]) ? L[i] : R[i]; pk = Math.max(pk, Math.abs(v)); ss += v * v; }
+    const rms = Math.sqrt(ss / (per / 4)); const t = x / W * buf.duration; const sec = song.sections.find((s) => t >= s.start && t < s.end) || song.sections[0];
+    g.fillStyle = '#ffffff30'; g.fillRect(x, H / 2 - pk * 40, 1, pk * 80);
+    g.fillStyle = SC[sec.name] || '#fff'; g.fillRect(x, H / 2 - rms * 40, 1, rms * 80);
+  }
+  // short-term loudness (3 s window, 0.5 s hop, plain RMS of L+R in dB) drawn over the waveform: the drop arc
+  {
+    const sr = buf.sampleRate, hop = Math.floor(0.5 * sr), win = 6; const ms = []; for (let i = 0; i + hop <= L.length; i += hop) { let s = 0; for (let j = i; j < i + hop; j += 2) s += L[j] * L[j] + R[j] * R[j]; ms.push(s / hop); }
+    g.strokeStyle = '#ffd36e'; g.lineWidth = 1.5; g.beginPath(); let first = true;
+    for (let k = 0; k < ms.length; k++) { let s = 0, n = 0; for (let q = Math.max(0, k - win + 1); q <= k; q++) { s += ms[q]; n++; } const db = 10 * Math.log10(s / n + 1e-9); const x = (k + 1) * hop / L.length * W, y = H - 4 - Math.max(0, (db + 30) / 30) * (H - 16); if (first) { g.moveTo(x, y); first = false; } else g.lineTo(x, y); }
+    g.stroke();
+  }
+  // spectral balance + stereo width of the most energetic section. Bands are split with 4th-order Linkwitz-Riley
+  // crossovers (24 dB/oct, the band sum is flat): the r2 meter used 2 cascaded 1-pole low-passes, which put ~60 % of
+  // a 46 Hz sine into '60-250' (bandsLegacy keeps that reading for comparison)
+  {
+    const sec = song.sections.reduce((a, s) => (s.energy > a.energy ? s : a)); const sr = buf.sampleRate;
+    const i0 = Math.floor(sec.start * sr), i1 = Math.floor(sec.end * sr);
+    const cuts = [60, 250, 1000, 4000, 10000];
+    const bq = (f, hp) => { const w = 2 * Math.PI * f / sr, c = Math.cos(w), al = Math.sin(w) / (2 * Math.SQRT1_2), a0 = 1 + al; const b0 = (hp ? (1 + c) / 2 : (1 - c) / 2) / a0, b1 = (hp ? -(1 + c) : 1 - c) / a0; return { b0, b1, b2: b0, a1: -2 * c / a0, a2: (1 - al) / a0, z1: 0, z2: 0 }; };
+    const run = (q, x) => { const y = q.b0 * x + q.z1; q.z1 = q.b1 * x - q.a1 * y + q.z2; q.z2 = q.b2 * x - q.a2 * y; return y; };
+    // band k: LR4 high-pass at cuts[k-1], LR4 low-pass at cuts[k] (each LR4 = 2 cascaded Butterworth biquads)
+    const chains = [0, 1, 2, 3, 4, 5].map((k) => [...(k > 0 ? [bq(cuts[k - 1], true), bq(cuts[k - 1], true)] : []), ...(k < 5 ? [bq(cuts[k], false), bq(cuts[k], false)] : [])]);
+    const leg = cuts.map(() => [0, 0]), co = cuts.map((f) => 1 - Math.exp(-2 * Math.PI * f / sr)), el2 = new Float64Array(6);
+    const e = new Float64Array(6); let mid = 0, side = 0;
+    for (let i = i0; i < i1; i++) {
+      const m = (L[i] + R[i]) * 0.5, s = (L[i] - R[i]) * 0.5; mid += m * m; side += s * s;
+      for (let k = 0; k < 6; k++) { let y = m; for (const q of chains[k]) y = run(q, y); e[k] += y * y; }
+      let prev = 0; const lps = [];
+      for (let k = 0; k < cuts.length; k++) { leg[k][0] += (m - leg[k][0]) * co[k]; leg[k][1] += (leg[k][0] - leg[k][1]) * co[k]; lps.push(leg[k][1]); }
+      for (let k = 0; k <= cuts.length; k++) { const hi = k < cuts.length ? lps[k] : m; const v = hi - prev; el2[k] += v * v; prev = k < cuts.length ? lps[k] : 0; }
+    }
+    const tot = e.reduce((a, b) => a + b, 0), totL = el2.reduce((a, b) => a + b, 0);
+    const names = ['sub<60', '60-250', '250-1k', '1k-4k', '4k-10k', '>10k'];
+    report.bands = report.bands || {}; report.bands[song.id] = { section: sec.name, ...Object.fromEntries(names.map((n, k) => [n, +(10 * Math.log10(e[k] / tot)).toFixed(1)])), sideToMidDb: +(10 * Math.log10(side / mid)).toFixed(1) };
+    report.bandsLegacy = report.bandsLegacy || {}; report.bandsLegacy[song.id] = Object.fromEntries(names.slice(0, 3).map((n, k) => [n, +(10 * Math.log10(el2[k] / totL)).toFixed(1)]));
+    el.querySelector('pre').textContent += '\nbands LR4(' + sec.name + '): ' + JSON.stringify(report.bands[song.id]) + '  legacy 1-pole: ' + JSON.stringify(report.bandsLegacy[song.id]);
+  }
+});
+// render-time gate (part of the self check): every song must stay inside the limiter budget
+for (const s of report.songs) if (s.maxGRdb > 2 || s.limitedPct > 2) chk.problems.push(`${s.id}: limiter GR ${s.maxGRdb} dB on ${s.limitedPct} % of samples (budget 2 dB / 2 %)`);
+chk.ok = chk.problems.length === 0;
+document.getElementById('check').innerHTML = `<div class="${chk.ok ? '' : 'bad'}">selfCheck: ${chk.ok ? 'OK' : 'FAIL'} · problems ${chk.problems.length} · warnings ${chk.warnings.length} · limiter budget ${report.songs.every((s) => s.maxGRdb <= 2 && s.limitedPct <= 2) ? 'OK' : 'OVER'}</div><pre>${[...chk.problems, ...chk.warnings].join('\n')}</pre>`;
+{
+  const pv = document.createElement('pre'); pv.textContent = 'preview-first (wall ms from request, own render ms): ' + JSON.stringify(previews) + '\nmain thread while rendering all songs: ' + JSON.stringify(report.mainThread);
+  document.getElementById('songs').append(pv);
+}
+// chord-following hit sounds: every chord of every song -> sparkle/arp/hold/loop pitches must be chord tones
+const pk = (b) => { let m = 0; for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) m = Math.max(m, Math.abs(d[i])); } return +m.toFixed(3); };
+for (const [k, b] of Object.entries(engine._sfx)) report.sfx[k] = Array.isArray(b) ? `${b.length}x ${b[0].duration.toFixed(3)}s pk ${pk(b[0])}` : `${b.duration.toFixed(3)}s pk ${pk(b)}`;
+const PCS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const hit = { chords: 0, clashes: [], buildMs: 0 };
+const sfxRow = document.createElement('div'); sfxRow.className = 'song'; document.getElementById('songs').append(sfxRow);
+const SHOW = { glasswing: 'Cmaj7', velvet: 'C#7', monsoon: 'C7', lanterns: 'Bb9sus' };
+for (const song of list) {
+  const tb = performance.now();
+  engine.setKeys(song.keys); engine.setHarmony(song.harmony);
+  hit.buildMs = Math.max(hit.buildMs, Math.round(performance.now() - tb));
+  for (const h of song.harmony) {
+    const set = engine._harmAt(h.time + 0.01); hit.chords++;
+    const pcs = new Set(h.pcs); const inf = set.info;
+    for (const [layer, notes] of Object.entries({ sparkle: inf.sparkle, great: inf.great, arp: inf.arp, hold: inf.hold, loop: inf.loop }))
+      for (const n of notes) if (!pcs.has(((n % 12) + 12) % 12)) hit.clashes.push(`${song.id} ${h.name} ${layer} ${PCS[n % 12]}`);
+  }
+  const h = song.harmony.find((x) => x.name.split('(')[0] === SHOW[song.id]) || song.harmony[0];
+  const set = engine._harmAt(h.time + 0.01);
+  const cv = document.createElement('canvas'); cv.style.height = '40px'; const W = cv.width = 1500, H = cv.height = 40; const g = cv.getContext('2d');
+  const parts = [['perfect', set.perfect[0]], ['great', set.great[0]], ['good', engine._sfx.good[0]], ['critical', set.critical[0]], ['flick-l', set['flick-l']], ['tick', set.tick[0]], ['hold', set.hold[0]], ['hold-loop', set['hold-loop']], ['miss', engine._sfx.miss]];
+  // common time axis (0.3 s per slot) so the tiers' envelopes compare directly
+  parts.forEach(([n, b], j) => { const x0 = j * W / parts.length, w = W / parts.length - 8, d = b.getChannelData(0), per = Math.max(1, Math.floor(0.3 * b.sampleRate / w)); g.fillStyle = '#ffd36e'; g.font = '10px system-ui'; g.fillText(h.name + ' ' + n, x0 + 2, 10); g.fillStyle = '#3ef2ff';
+    for (let x = 0; x < w; x++) { let m = 0; for (let i = x * per; i < (x + 1) * per && i < d.length; i++) m = Math.max(m, Math.abs(d[i])); g.fillRect(x0 + x, 25 - m * 14, 1, m * 28); } });
+  sfxRow.append(cv);
+}
+// judgement-tier fingerprint: peak, time to -20 dB, and the share of energy above 2 kHz (1-pole HP)
+{ const set = engine._harmAt(list[0].harmony[0].time + 0.01); report.tiers = {};
+  for (const [n, b] of [['perfect', set.perfect[0]], ['great', set.great[0]], ['good', engine._sfx.good[0]], ['tick', set.tick[0]]]) {
+    const d = b.getChannelData(0), sr = b.sampleRate, c = 1 - Math.exp(-2 * Math.PI * 2000 / sr); let pk = 0, pi = 0, lp = 0, eh = 0, et = 0;
+    for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > pk) { pk = a; pi = i; } lp += (d[i] - lp) * c; const h = d[i] - lp; eh += h * h; et += d[i] * d[i]; }
+    let last = pi; for (let i = pi; i < d.length; i++) if (Math.abs(d[i]) > pk * 0.1) last = i;
+    report.tiers[n] = { peakDb: +(20 * Math.log10(pk)).toFixed(1), to20dBms: Math.round((last - pi) / sr * 1000), hfPct: Math.round(eh / et * 100), lenMs: Math.round(b.duration * 1000) };
+  }
+  // K-weighted loudness: a PERFECT hit (momentary, 400 ms window) at the sfx bus gain vs the loudest 3 s of the first
+  // song's drop at the music bus gain -> hitVsDropLU (target about -4: the hit sits under the drop, not on top of it)
+  const kw = (X, sr) => { const f = 1681.97, G = 4, Q = 0.7072; let K = Math.tan(Math.PI * f / sr); const Vh = Math.pow(10, G / 20), Vb = Math.pow(Vh, 0.4997); let a0 = 1 + K / Q + K * K;
+    const s1 = [(Vh + Vb * K / Q + K * K) / a0, 2 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0];
+    K = Math.tan(Math.PI * 38.135 / sr); a0 = 1 + K / 0.5003 + K * K; const s2 = [1, -2, 1, 2 * (K * K - 1) / a0, (1 - K / 0.5003 + K * K) / a0];
+    const o = new Float32Array(X.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0, u1 = 0, u2 = 0, z1 = 0, z2 = 0;
+    for (let i = 0; i < X.length; i++) { const x = X[i], y = s1[0] * x + s1[1] * x1 + s1[2] * x2 - s1[3] * y1 - s1[4] * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; const z = y - 2 * u1 + u2 - s2[3] * z1 - s2[4] * z2; u2 = u1; u1 = y; z2 = z1; z1 = z; o[i] = z; } return o; };
+  const lufsWin = (chs, sr, i0, n) => { let s = 0; for (const X of chs) for (let i = i0; i < i0 + n && i < X.length; i++) s += X[i] * X[i]; return -0.691 + 10 * Math.log10(s / n + 1e-12); };
+  const pb = set.perfect[0], psr = pb.sampleRate, pch = [kw(pb.getChannelData(0), psr), kw(pb.getChannelData(1), psr)];
+  const sg = 20 * Math.log10(engine.sfxGain.gain.value);
+  const hitM = lufsWin(pch, psr, 0, Math.round(0.4 * psr)) + sg, hitT = lufsWin(pch, psr, 0, Math.round(0.05 * psr)) + sg;
+  // a stream of PERFECT hits on every 8th note at 150 BPM (5 / s), as its own short-term loudness
+  const hitS = hitM + 10 * Math.log10(5 * 0.4);
+  const s0 = list[0], hot = s0.sections.reduce((a, s) => (s.energy > a.energy ? s : a)), mb = s0.buffer, msr = mb.sampleRate;
+  const mch = [0, 1].map((c) => kw(mb.getChannelData(c).subarray(Math.floor(hot.start * msr), Math.floor(hot.end * msr)), msr));
+  let best = -99; for (let i = 0; i + 3 * msr <= mch[0].length; i += Math.floor(msr / 2)) best = Math.max(best, lufsWin(mch, msr, i, 3 * msr));
+  const dropS = best + 20 * Math.log10(engine.musicGain.gain.value);
+  // hitVsDropLU: the hit's transient loudness (first 50 ms, where the ear judges a tap) against the drop's short-term
+  report.hitLoudness = { perfect50msLUFS: +hitT.toFixed(1), perfectMomentaryLUFS: +hitM.toFixed(1), stream8thsLUFS: +hitS.toFixed(1), dropShortTermLUFS: +dropS.toFixed(1), hitVsDropLU: +(hitT - dropS).toFixed(1), streamVsDropLU: +(hitS - dropS).toFixed(1) };
+}
+report.hitSounds = { chords: hit.chords, uniqueSets: engine._chordSets.size, clashes: hit.clashes.length, clashList: hit.clashes.slice(0, 8), maxSetHarmonyMs: hit.buildMs };
+{ const p = document.createElement('pre'); p.innerHTML = `hit sounds: ${hit.chords} chord segments · ${engine._chordSets.size} chord sets · <span class="${hit.clashes.length ? 'bad' : 'ok'}">non-chord-tone pitches ${hit.clashes.length}</span> ${hit.clashes.slice(0, 6).join(', ')} · setHarmony max ${hit.buildMs} ms<br>tiers: ${JSON.stringify(report.tiers)}<br>hit vs drop: ${JSON.stringify(report.hitLoudness)}`; sfxRow.append(p); }
+
+// clock test: play muted, sample songTime for ~1.2 s (clean), then again under load (90 ms main-thread blocks,
+// a 250 ms context suspend/resume and a render in flight); songTime must never go backwards
+async function clockRun(stress) {
+  const buf = list[0].buffer; engine.play(buf, 10);
+  engine.clockStats.backSnaps = 0; engine.clockStats.maxBackMs = 0;
+  const samples = []; const t0 = performance.now(); let susp = false;
+  if (stress) renderSong(SONGS[(SONGS.indexOf(list[0]) + 1) % SONGS.length], engine.ctx, { cache: false });
+  await new Promise((done) => {
+    const f = () => {
+      const el = performance.now() - t0;
+      if (stress) {
+        if (samples.length % 9 === 4) { const b = performance.now(); while (performance.now() - b < 90) { /* block */ } }
+        if (!susp && el > 450) { susp = true; engine.ctx.suspend().then(() => setTimeout(() => engine.ctx.resume(), 250)); }
+      }
+      const st = engine.songTime, raw = engine.rawSongTime; samples.push([performance.now() - t0, st, raw, !!engine._inCatch]);
+      if (performance.now() - t0 < 1500) requestAnimationFrame(f); else done();
+    };
+    requestAnimationFrame(f);
+  });
+  let mono = true, worstBack = 0, maxErr = 0, maxStep = 0;
+  // (frames inside a post-hitch catch-up — the 3 frames after a > 50 ms gap, where the visual clock deliberately eases
+  // toward the audio instead of jumping — are reported separately as catchUpMaxLagMs; judgement uses the raw clock)
+  let catchLag = 0;
+  for (let i = 1; i < samples.length; i++) { const d = samples[i][1] - samples[i - 1][1]; if (d < 0) { mono = false; worstBack = Math.max(worstBack, -d); } const er = Math.abs(samples[i][1] - samples[i][2]); if (samples[i][3]) catchLag = Math.max(catchLag, er); else maxErr = Math.max(maxErr, er); maxStep = Math.max(maxStep, d); }
+  const last = [...samples].reverse().find((s) => !s[3]) || samples[samples.length - 1]; const elapsed = last[0] / 1000, adv = last[1] - samples[0][1], advRaw = last[2] - samples[0][2];
+  return { frames: samples.length, monotonic: mono, rateVsAudio: +(adv / advRaw).toFixed(4), worstBackwardMs: +(worstBack * 1000).toFixed(2), maxSmoothVsRawMs: +(maxErr * 1000).toFixed(2), maxFrameStepMs: +(maxStep * 1000).toFixed(2), clockRate: +(adv / elapsed).toFixed(4), stalls: engine.clockStats.stalls, slewedBackMs: +engine.clockStats.maxBackMs.toFixed(1), catchUps: engine.clockStats.catchUps, catchUpMaxLagMs: +(catchLag * 1000).toFixed(1) };
+}
+if (engine.ctx) {
+  const clean = await clockRun(false);
+  for (let i = 0; i < 8; i++) engine.scheduleHitSound(i % 2 ? 'great' : 'perfect', engine.songTime + 0.05 + i * 0.05);
+  engine.startHold('h1'); setTimeout(() => engine.stopHold('h1'), 100);
+  engine.pause(); const pA = engine.songTime; await new Promise((r) => setTimeout(r, 120)); const pB = engine.songTime;
+  engine.seek(30); const sk = engine.songTime; engine.resume(); await new Promise((r) => setTimeout(r, 200)); const rs = engine.songTime; engine.stop();
+  const stress = await clockRun(true); engine.stop();
+  if (engine.ctx.state !== 'running') await engine.ctx.resume();
+  const lv = engine.getLevels();
+  report.clock = { state: engine.ctx.state, ...clean, stress, outputLatency: engine.ctx.outputLatency, baseLatency: engine.ctx.baseLatency, pauseHeld: pA === pB, seekTo: +sk.toFixed(3), afterResume: +rs.toFixed(3), levels: { level: +lv.level.toFixed(3), low: +lv.low.toFixed(3) } };
+  // gate: visuals may never run more than 10 ms away from the audio clock, even under main-thread stress
+  const okC = clean.monotonic && stress.monotonic && clean.worstBackwardMs === 0 && stress.worstBackwardMs === 0 && stress.maxSmoothVsRawMs <= 10 && clean.maxSmoothVsRawMs <= 10;
+  document.getElementById('clock').innerHTML = `<span class="${okC ? 'ok' : 'bad'}">clock ${okC ? 'OK' : 'FAIL'}</span>: ` + JSON.stringify(report.clock) + '\nsfx: ' + JSON.stringify(report.sfx);
+}
+console.warn('AUDIO_REPORT ' + JSON.stringify(report));
+window.__ready = true;
+</script>
+</body></html>

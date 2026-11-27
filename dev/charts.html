@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PRISMLINE dev - charts</title>
+<link rel="icon" href="data:,">
+<style>
+html,body{margin:0;height:100%;background:#0b0820;overflow:hidden;color:#e8f6ff;font:12px "Outfit",system-ui,sans-serif}
+canvas{display:block;width:100vw;height:100vh}
+</style>
+<script>
+// Use the real music module if it exists, else map it to a local stub (import maps remap resolved URLs).
+(function () {
+  let ok = false;
+  try { const x = new XMLHttpRequest(); x.open('GET', '../src/audio/music.js', false); x.send(); ok = x.status === 200; } catch (e) {}
+  const map = { imports: { three: '../vendor/three.module.js', 'three/addons/': '../vendor/jsm/' } };
+  if (!ok) map.imports[new URL('../src/audio/music.js', location.href).href] = new URL('./charts-fake-music.js', location.href).href;
+  const s = document.createElement('script'); s.type = 'importmap'; s.textContent = JSON.stringify(map);
+  document.currentScript.after(s);
+  window.__musicMode = ok ? 'real' : 'stub';
+})();
+</script>
+</head><body>
+<canvas id="c"></canvas>
+<script type="module">
+// dev/charts.html?song=0&t=60&span=8   (all five difficulties side by side, time flows upward)
+window.__errors = []; addEventListener('error', (e) => window.__errors.push(String(e.message)));
+const music = await import('../src/audio/music.js');
+const { getChart, validateChart, holdStateAt, DIFFICULTIES, DIFFICULTY_INFO } = await import('../src/chart/charts.js');
+const q = new URLSearchParams(location.search);
+const song = music.SONGS[+(q.get('song') ?? 0)] || music.SONGS[0];
+const t0 = +(q.get('t') ?? 60), span = +(q.get('span') ?? 8);
+const diffs = q.get('diff') ? [q.get('diff')] : DIFFICULTIES;
+const charts = diffs.map((d) => { const c = getChart(song, d); return { c, v: validateChart(c) }; });
+
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const dpr = Math.min(2, devicePixelRatio || 1);
+function draw() {
+  const W = innerWidth, H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#1a1045'); bg.addColorStop(1, '#0b0820');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  const top = 64, bot = H - 16, gutter = 18;
+  const colW = (W - gutter * (diffs.length + 1)) / diffs.length;
+  const yOf = (t) => bot - ((t - t0) / span) * (bot - top);
+  g.fillStyle = '#e8f6ff'; g.font = '600 16px Outfit, system-ui';
+  g.fillText(`${song.title}  ·  ${song.bpm} BPM  ·  t ${t0.toFixed(1)}–${(t0 + span).toFixed(1)}s  ·  music: ${window.__musicMode}`, gutter, 24);
+  charts.forEach(({ c, v }, ci) => {
+    const x0 = gutter + ci * (colW + gutter), lw = colW / 12;
+    const X = (lane) => x0 + lane * lw;
+    const info = DIFFICULTY_INFO[c.difficulty];
+    g.font = '700 13px Outfit, system-ui'; g.fillStyle = info.color;
+    g.fillText(`${info.label} ${c.level}`, x0, 46);
+    g.font = '11px Outfit, system-ui'; g.fillStyle = v.count ? '#ff5a7a' : '#9fb4d8';
+    g.fillText(`${c.notes.length}n · ${c.totalCombo}c · ${c.stats.nps}nps · ${v.count ? v.count + ' VIOL' : 'ok'}`, x0 + 82, 46);
+    // field
+    g.save(); g.beginPath(); g.rect(x0, top, colW, bot - top); g.clip();
+    g.fillStyle = 'rgba(20,14,60,0.85)'; g.fillRect(x0, top, colW, bot - top);
+    for (let l = 0; l <= 12; l++) { g.fillStyle = l % 2 ? 'rgba(62,242,255,0.05)' : 'rgba(62,242,255,0.12)'; g.fillRect(X(l) - 0.5, top, 1, bot - top); }
+    // beat lines
+    const bd = 60 / song.bpm;
+    for (let k = Math.floor((t0 - song.offset) / bd); ; k++) {
+      const t = song.offset + k * bd; if (t > t0 + span) break; if (t < t0) continue;
+      g.fillStyle = k % 4 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.07)';
+      g.fillRect(x0, yOf(t), colW, k % 4 === 0 ? 1.5 : 1);
+    }
+    const vis = c.notes.filter((n) => {
+      const end = n.type === 'hold' ? n.hold[n.hold.length - 1].time : n.time;
+      return end >= t0 - 0.2 && n.time <= t0 + span + 0.2;
+    });
+    // holds
+    const s = { lane: 0, width: 0 };
+    for (const n of vis) if (n.type === 'hold') {
+      const ta = n.time, tb = n.hold[n.hold.length - 1].time;
+      g.beginPath();
+      const steps = Math.max(8, Math.ceil((tb - ta) / 0.02));
+      for (let i = 0; i <= steps; i++) { const t = ta + (tb - ta) * i / steps; holdStateAt(n, t, s); const x = X(s.lane) + 3, y = yOf(t); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+      for (let i = steps; i >= 0; i--) { const t = ta + (tb - ta) * i / steps; holdStateAt(n, t, s); g.lineTo(X(s.lane + s.width) - 3, yOf(t)); }
+      g.closePath();
+      g.fillStyle = n.critical ? 'rgba(255,207,74,0.35)' : 'rgba(93,255,196,0.32)'; g.fill();
+      g.strokeStyle = n.critical ? 'rgba(255,207,74,0.8)' : 'rgba(93,255,196,0.75)'; g.lineWidth = 1; g.stroke();
+      for (let k = 1; k < n.hold.length - 1; k++) diamond(X(n.hold[k].lane + n.hold[k].width / 2), yOf(n.hold[k].time), 5, '#d9fff0');
+      const tl = n.hold[n.hold.length - 1];
+      bar(X(tl.lane), yOf(tl.time), tl.width * lw, n.tailFlick ? '#ff5a7a' : '#5dffc4', 0.7);
+      if (n.tailFlick) arrow(X(tl.lane + tl.width / 2), yOf(tl.time) - 9, n.dir);
+    }
+    // pair connectors
+    for (let i = 1; i < vis.length; i++) if (Math.abs(vis[i].time - vis[i - 1].time) < 0.005) {
+      const a = vis[i - 1], b = vis[i], y = yOf(a.time);
+      g.strokeStyle = 'rgba(255,255,255,0.45)'; g.lineWidth = 2; g.beginPath();
+      g.moveTo(X(a.lane + a.width / 2), y); g.lineTo(X(b.lane + b.width / 2), y); g.stroke();
+    }
+    // trace chains: a 2px dotted gold guide from each diamond back to the chain's previous note
+    // (head tap or trace), so a slide reads as one gesture rather than loose dots
+    g.save(); g.setLineDash([2, 4]); g.lineWidth = 2; g.strokeStyle = 'rgba(255,211,110,0.45)';
+    for (let i = 1; i < vis.length; i++) {
+      const n = vis[i];
+      if (n.type !== 'trace') continue;
+      for (let k = i - 1; k >= 0; k--) {
+        const p = vis[k];
+        if (n.time - p.time > 0.4) break;
+        if (p.type === 'hold' || n.time - p.time < 0.005) continue;
+        if (Math.abs((p.lane + p.width / 2) - (n.lane + n.width / 2)) > 4.5) continue;
+        g.beginPath(); g.moveTo(X(p.lane + p.width / 2), yOf(p.time)); g.lineTo(X(n.lane + n.width / 2), yOf(n.time)); g.stroke();
+        break;
+      }
+    }
+    g.restore();
+    for (const n of vis) {
+      const y = yOf(n.time), x = X(n.lane), w = n.width * lw;
+      if (n.type === 'trace') { diamond(x + w / 2, y, 6, n.critical ? '#ffcf4a' : '#ffe9a8'); continue; }
+      const col = n.critical ? '#ffcf4a' : n.type === 'flick' ? '#ff5a7a' : n.type === 'hold' ? '#5dffc4' : '#3ef2ff';
+      bar(x, y, w, col, 1);
+      if (n.type === 'flick') arrow(x + w / 2, y - 9, n.dir);
+    }
+    for (const viol of v.list) { const y = yOf(viol.t); g.fillStyle = '#ff2050'; g.fillRect(x0, y - 1, colW, 2); }
+    g.restore();
+  });
+  function bar(x, y, w, col, a) {
+    g.globalAlpha = a; g.fillStyle = col; g.shadowColor = col; g.shadowBlur = 8;
+    const h = 7, r = 3; g.beginPath(); g.roundRect(x + 2, y - h / 2, w - 4, h, r); g.fill();
+    g.shadowBlur = 0; g.fillStyle = 'rgba(255,255,255,0.75)'; g.fillRect(x + 5, y - 1, w - 10, 2); g.globalAlpha = 1;
+  }
+  function diamond(x, y, r, col) { g.fillStyle = col; g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r * 0.7, y); g.lineTo(x, y + r); g.lineTo(x - r * 0.7, y); g.closePath(); g.fill(); }
+  function arrow(x, y, dir) {
+    g.save(); g.translate(x, y); g.rotate(dir === 'left' ? -Math.PI / 2 : dir === 'right' ? Math.PI / 2 : 0);
+    g.fillStyle = '#ffd0da'; g.beginPath(); g.moveTo(0, -6); g.lineTo(6, 2); g.lineTo(-6, 2); g.closePath(); g.fill(); g.restore();
+  }
+}
+draw(); addEventListener('resize', draw);
+requestAnimationFrame(() => requestAnimationFrame(() => { window.__ready = true; }));
+</script>
+</body></html>

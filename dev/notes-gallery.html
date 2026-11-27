@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PRISMLINE dev — notes gallery</title>
+<link rel="icon" href="data:,">
+<style>html,body{margin:0;height:100%;background:#07061a;overflow:hidden}canvas{display:block}
+#lbl{position:fixed;inset:0;pointer-events:none;font:600 11px/1.2 system-ui;color:#c9d3ff;letter-spacing:.04em}
+#lbl span{position:absolute;transform:translate(-50%,0);white-space:nowrap;opacity:.8}</style>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js", "three/addons/": "../vendor/jsm/" } }</script>
+</head><body>
+<div id="lbl"></div>
+<script type="module">
+// Notes gallery: one of every note type and state on the real stage, at fixed depths.
+//   ?speed=<units/s>  ?size=<noteSize>  ?t=<animation time>  ?freeze=0 to animate (arrows / shimmer / sheen)
+import * as THREE from 'three';
+import { Stage, LANE_LENGTH } from '../src/render/stage.js';
+import { NoteRenderer } from '../src/render/notes.js';
+
+window.__errors = [];
+addEventListener('error', (e) => window.__errors.push(String(e.message)));
+const Q = new URLSearchParams(location.search);
+const speed = +(Q.get('speed') ?? 16);
+const freeze = Q.get('freeze') !== '0';
+const settings = { noteSpeed: speed, noteSize: +(Q.get('size') ?? 1) };
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 2000);
+const stage = new Stage(renderer, scene, camera);
+stage.setupCamera(innerWidth / innerHeight);
+stage.setNoteSpeed(speed);
+
+// rows at fixed times ahead of T (dt seconds -> z = -dt * speed)
+const T = 10;
+let id = 0;
+const N = (o) => ({ id: id++, critical: false, width: 3, ...o });
+const rows = [
+  { dt: 0.18, label: 'tap · crit tap · flick ↑ · crit flick ↑', notes: [
+    N({ type: 'tap', lane: 0, width: 3 }), N({ type: 'tap', lane: 3, width: 3, critical: true }),
+    N({ type: 'flick', lane: 6, width: 3, dir: 'up' }), N({ type: 'flick', lane: 9, width: 3, dir: 'up', critical: true })] },
+  { dt: 0.55, label: 'flick ← · flick → · trace · crit trace', notes: [
+    N({ type: 'flick', lane: 0, width: 3, dir: 'left' }), N({ type: 'flick', lane: 3, width: 3, dir: 'right' }),
+    N({ type: 'trace', lane: 7, width: 2 }), N({ type: 'trace', lane: 10, width: 2, critical: true })] },
+  { dt: 0.95, label: 'simultaneous: tap+flick · crit pair', notes: [
+    N({ type: 'tap', lane: 0, width: 2 }), N({ type: 'flick', lane: 4, width: 2, dir: 'up' }),
+    N({ type: 'tap', lane: 7, width: 2, critical: true }), N({ type: 'tap', lane: 10, width: 2 })] },
+  { dt: 1.3, label: 'hold (relay ticks) · crit hold · tail flick', holds: true },
+  { dt: 1.85, label: 'far: tap · flick · crit', notes: [
+    N({ type: 'tap', lane: 1, width: 3 }), N({ type: 'flick', lane: 5, width: 2, dir: 'right' }), N({ type: 'tap', lane: 8, width: 3, critical: true })] },
+];
+const notes = [];
+for (const r of rows) for (const n of (r.notes || [])) { n.time = T + r.dt; notes.push(n); }
+const h0 = T + 1.3;
+notes.push(N({ type: 'hold', time: h0, lane: 0, width: 3, hold: [
+  { time: h0, lane: 0, width: 3, ease: 'out' }, { time: h0 + 0.35, lane: 1, width: 3, ease: 'in' }, { time: h0 + 0.7, lane: 0, width: 3 }] }));
+notes.push(N({ type: 'hold', time: h0, lane: 4, width: 3, critical: true, hold: [
+  { time: h0, lane: 4, width: 3, ease: 'linear' }, { time: h0 + 0.7, lane: 4, width: 3 }] }));
+notes.push(N({ type: 'hold', time: h0, lane: 8, width: 3, tailFlick: true, dir: 'up', hold: [
+  { time: h0, lane: 8, width: 3, ease: 'linear' }, { time: h0 + 0.55, lane: 9, width: 3 }] }));
+// a hold being held right now (head stuck on the judgment line)
+notes.push(N({ type: 'hold', time: T - 0.4, lane: 5, width: 2, hold: [
+  { time: T - 0.4, lane: 5, width: 2 }, { time: T + 0.02, lane: 5, width: 2 }, { time: T + 0.08, lane: 5, width: 2 }] }));
+notes.sort((a, b) => a.time - b.time);
+const chart = { songId: 'gallery', difficulty: 'master', level: 30, notes, totalCombo: notes.length };
+const nr = new NoteRenderer(scene, stage, chart, settings);
+const held = notes.find((n) => n.time === T - 0.4);
+for (let t = T - 2; t < T; t += 1 / 60) { if (t >= held.time) nr.onHoldStart(held); nr.update(t); }
+const t0 = +(Q.get('t') ?? T);
+nr.update(t0);
+
+// labels
+const lbl = document.getElementById('lbl'), v = new THREE.Vector3();
+for (const r of rows) {
+  v.set(-3.6, 0, -r.dt * speed).project(camera);
+  const s = document.createElement('span');
+  s.textContent = r.label; s.style.left = (0.5 + v.x * 0.5) * innerWidth - 40 + 'px'; s.style.top = (0.5 - v.y * 0.5) * innerHeight - 6 + 'px';
+  s.style.transform = 'translate(-100%,0)';
+  lbl.appendChild(s);
+}
+
+let songT = t0, last = performance.now();
+const render = () => { renderer.render(scene, camera); nr.render(renderer, camera); };
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!freeze) { songT += dt * 0.15; if (songT > T + 0.3) songT = T; }   // slow drift for animation checks
+  stage.update(songT, dt, 0.4);
+  nr.uTime.value = freeze ? t0 : now / 1000;
+  if (!freeze) nr.update(songT);
+  render();
+  requestAnimationFrame(loop);
+}
+stage.update(t0, 1 / 60, 0.4); render(); render();
+requestAnimationFrame(() => { window.__ready = true; requestAnimationFrame(loop); });
+window.__notes = nr;
+</script>
+</body></html>
