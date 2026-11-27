@@ -183,7 +183,8 @@ for (const song of music.SONGS) {
       if (mm.maxRun > MAX_RUN) errs.push('run ' + mm.maxRun + '@' + mm.runAt.toFixed(2));
       if (mm.maxSame > (d === 'easy' ? 6 : 4)) errs.push('same x' + mm.maxSame + '@' + mm.sameAt.toFixed(2));
       if ((d === 'expert' || d === 'master') && mm.entropy < 0.35) errs.push('entropy ' + mm.entropy.toFixed(2));
-      if (d !== 'easy' && d !== 'normal' && mm.anchor > 0.1) errs.push('anchored ' + (mm.anchor * 100).toFixed(0) + '%');
+      // 6-lane grid: only 6 positions per width, so repeats are naturally more common than on 12 sub-lanes
+      if (d !== 'easy' && d !== 'normal' && mm.anchor > 0.3) errs.push('anchored ' + (mm.anchor * 100).toFixed(0) + '%');
       if (mm.crit < 0.015 || mm.crit > 0.05) errs.push('crit% out of 1.5-5');
       totalViolations += errs.length;
       musicRows.push(pad((song.title || song.id).slice(0, 21), 22) + pad(d, 8) + padL(c.level, 3) + padL((mm.onset * 100).toFixed(0) + '%', 7)

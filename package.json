@@ -1,5 +1,5 @@
 {
-  "name": "scratch-2026-11-20-51b85c",
+  "name": "prismline",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
@@ -9,7 +9,7 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
+  "type": "module",
   "dependencies": {
     "puppeteer-core": "^23.10.0",
     "three": "^0.170.0"

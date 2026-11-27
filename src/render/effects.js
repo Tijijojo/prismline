@@ -1268,7 +1268,7 @@ export class Effects {
       const sp = travel * 15, drag = 15;
       for (let i = 0; i < 3; i++) {
         if (lean) {
-          this._spark(x - lean * half * 0.2, hW * 0.42, 0.02, lean * sp, 0, 0, 0.26, 52, 0, 1.6, 0.22, 0.42, S_CHEV, drag, 40, 0, i * 0.035);
+          this._spark(x - lean * half * 0.2, hW * 0.3, 0.02, lean * sp * 0.71, sp * 0.71, 0, 0.26, 52, 0, 1.6, 0.22, 0.42, S_CHEV, drag, 40, 0, i * 0.035);   // diagonal (up-left / up-right)
         } else {
           this._spark(x, hW * (0.3 + i * 0.001), 0.02, 0, sp, 0, 0.26, 52, 0, 1.6, 0.22, 0.42, S_CHEV, drag, 40, 0, i * 0.035);
         }

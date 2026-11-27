@@ -200,12 +200,13 @@ void main(){
   float dl = abs(fract(lane + .5) - .5);
   float li = floor(lane + .5);
   float inner = step(.5, li) * step(li, 11.5);
-  float major = 1. - step(.5, mod(li, 4.));
+  // 6 lanes of 2 sub-lanes: one line on every lane boundary (= every note edge), nothing in between
+  float major = 1. - step(.5, mod(li, 2.));
   float dpx = dl / fwl;
   float line1 = clamp(1. - dpx, 0., 1.);
   float merge = smoothstep(.3, .1, fwl);                  // minors fade out before they alias into moire
   float nearF = smoothstep(4., 40., pxAbove) * (1. - isBelow);
-  float la = inner * farFade * nearF * (major > .5 ? line1 * .35 : line1 * .10 * merge);
+  float la = inner * farFade * nearF * major * line1 * .38;
   vec3 add = (major > .5 ? uLineMaj : uLine) * la;
   // --- travelling beat / measure lines (barely there)
   float bcoord = uBeat + (-z) / uBeatSpeed;

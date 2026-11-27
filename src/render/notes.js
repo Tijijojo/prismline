@@ -204,8 +204,8 @@ void main(){
     float held = step(0.5, hl);
     float pulse = clamp(hl - 1.0, 0.0, 1.0);
     float Hpx = 2.0 * B.y;
-    // chamfered prism slab: sharp 45deg corner cuts (in pixel space)
-    float ch = clamp(B.y * 0.62, 1.5 * pr, 9.0 * pr);
+    // angular slab: square corners with only a hairline AA cut (no rounded / large chamfer)
+    float ch = 0.75 * pr;
     float d = max(sdBox(P, B), (abs(P.x) + abs(P.y) - (B.x + B.y - ch)) * 0.70710678);
     if (isTail) {
       // tail: single centred V-notch cut into the far edge = "the band ends here"
@@ -236,8 +236,8 @@ void main(){
     c = face * (1.08 - 0.14 * fy);
     c *= 1.0 + 0.1 * vFar;
     // prism end facets: an angled seam near each end cap, lighter outer facet
-    float f = max(ch * 2.4, 7.0 * pr);
-    float sx = abs(P.x) - (B.x - f + fy * 0.55 * f);
+    float f = max(B.y * 1.2, 7.0 * pr);
+    float sx = abs(P.x) - (B.x - f);              // straight vertical end-cap seams
     float facetOn = isTail ? 0.0 : keyOn;
     float facet = smoothstep(-0.5, 0.5, sx) * (1.0 - lip) * facetOn;
     c = mix(c, mix(face, white, 0.24), facet * 0.85);
@@ -323,7 +323,7 @@ void main(){
 // Flick arrow: ONE bold chevron built in screen space, anchored on the body's projected centre.
 // White fill with a 2px type-coloured outline (full alpha, never desaturated) and a 1px dark keyline.
 // Size is bounded by the note: chevron width <= 1.1x the note width; side flicks also keep their
-// whole travel (arrow + trail) inside the note's half width + 10%, so nothing spills into the next lane.
+// whole travel (arrow + trail) inside the note. Flick directions: up, up-left, up-right (diagonal).
 // A type-tinted trail chevron (35%) slides 0 -> 0.3H in the flick direction and fades as it goes.
 const ARROW_VS = /* glsl */`
 uniform vec3 uCol[5];
@@ -356,8 +356,8 @@ void main(){
   float narrow = smoothstep(560.0, 440.0, vh) * smoothstep(1.6, 1.9, vw / vh);
   H = mix(H, min(H, max(1.1 * body, 15.0)), narrow);
   // bounded by the note: up flicks W <= 1.1x note width; side flicks (0.5H + 0.3H trail) <= 1.1 halfW
-  if (iA.w < 0.5) H = min(H, 2.2 * halfW / 1.55);
-  else H = min(H, 1.1 * halfW / 0.8);
+  // diagonal flicks are rotated 45deg, so they need a little more room than straight-up ones
+  H = min(H, (iA.w < 0.5 ? 2.2 : 1.9) * halfW / 1.55);
   H = max(H, 8.0) * pr;
   float W = H * 1.55, th = H * 0.44;
   float pad = 4.0 * pr;
@@ -365,7 +365,9 @@ void main(){
   vQ = q;
   vM = vec4(H, W, th, iB.y * (1.0 - smoothstep(0.9, 0.95, far)) * smoothstep(0.004, 0.02, 1.0 - far));
   vFar = far;
-  vec2 sq = iA.w < 0.5 ? q : iA.w < 1.5 ? vec2(-q.y, q.x) : vec2(q.y, -q.x);
+  // dir 1 = up-left, dir 2 = up-right: the up chevron rotated +-45deg (screen space, y up)
+  const float S = 0.70710678;
+  vec2 sq = iA.w < 0.5 ? q : iA.w < 1.5 ? vec2(S * (q.x - q.y), S * (q.x + q.y)) : vec2(S * (q.x + q.y), S * (q.y - q.x));
   vec2 hv = 0.5 * uView.xy;
   vec2 sp = c.xy / c.w * hv + sq;
   gl_Position = vec4(sp / hv * c.w, c.z, c.w);

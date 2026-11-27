@@ -1772,7 +1772,70 @@ function assignCriticals(notes) {
   }
 }
 
+// 6-lane grid: every note edge sits on one of the 7 visible lane lines (2 sub-lanes per lane).
+// Flick directions are 'up', 'left' (= up-left diagonal) and 'right' (= up-right diagonal).
+function snapLW(lane, width) {
+  let w = Math.max(2, Math.min(LANES, 2 * Math.round(width / 2)));
+  let l = 2 * Math.round((lane + width / 2 - w / 2) / 2);
+  l = Math.max(0, Math.min(LANES - w, l));
+  return [l, w];
+}
+function snapGrid(notes) {
+  for (const n of notes) {
+    [n.lane, n.width] = snapLW(n.lane, n.width);
+    if (n.hold) for (const p of n.hold) [p.lane, p.width] = snapLW(p.lane, p.width);
+    if (n.hold && n.hold.length) { n.hold[0].lane = n.lane; n.hold[0].width = n.width; }
+  }
+  // simultaneous notes that now overlap: move to the nearest free span, else drop
+  const keep = [];
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i];
+    const same = keep.filter((m) => Math.abs(m.time - n.time) < 0.06);
+    const clash = (l) => same.some((m) => l < m.lane + m.width && m.lane < l + n.width);
+    if (!clash(n.lane)) { keep.push(n); continue; }
+    let placed = false;
+    for (let d = 2; d < LANES && !placed; d += 2) for (const s of [n.lane - d, n.lane + d]) {
+      if (!placed && s >= 0 && s + n.width <= LANES && !clash(s)) {
+        const dl = s - n.lane; n.lane = s;
+        if (n.hold) for (const p of n.hold) p.lane = Math.max(0, Math.min(LANES - p.width, p.lane + dl));
+        placed = true;
+      }
+    }
+    if (placed) keep.push(n);
+  }
+  return keep;
+}
+
+// After snapping to the 6-lane grid, neighbouring sub-lane patterns (stairs / trills) can collapse into
+// jacks or overlaps. Nudge each offending note sideways by whole lanes (keeping hold paths with it) when
+// that lowers the violation count; drop it as a last resort. Deterministic.
+function repairGrid(C, out) {
+  const count = () => {
+    let tc = 0; for (const n of out) tc += noteCombo(n);
+    return validateChart({ difficulty: C.diff, notes: out, totalCombo: tc }).list.filter((v) => v.kind !== 'totalCombo');
+  };
+  const shift = (n, dl) => { n.lane += dl; if (n.hold) for (const p of n.hold) p.lane += dl; };
+  const fits = (n, dl) => n.lane + dl >= 0 && n.lane + dl + n.width <= LANES && (!n.hold || n.hold.every((p) => p.lane + dl >= 0 && p.lane + dl + p.width <= LANES));
+  for (let pass = 0; pass < 6; pass++) {
+    out.forEach((n, i) => { n.id = i; });
+    let v = count(); if (!v.length) return;
+    const ids = [...new Set(v.map((x) => x.a))];
+    for (const id of ids) {
+      const n = out.find((m) => m.id === id); if (!n) continue;
+      const base = count().length; let done = false;
+      for (const dl of [2, -2, 4, -4, 6, -6]) {
+        if (!fits(n, dl)) continue;
+        shift(n, dl);
+        if (count().length < base) { done = true; break; }
+        shift(n, -dl);
+      }
+      if (!done && pass >= 3 && count().some((x) => x.a === n.id)) out.splice(out.indexOf(n), 1);
+    }
+  }
+}
+
 function finalize(C, notes) {
+  notes = snapGrid(notes);
   const out = notes.map((n, i) => {
     const o = {
       id: i, type: n.type, time: +n.time.toFixed(5), lane: n.lane, width: n.width,
@@ -1786,6 +1849,8 @@ function finalize(C, notes) {
     }
     return o;
   });
+  repairGrid(C, out);
+  out.forEach((n, i) => { n.id = i; });
   let totalCombo = 0;
   for (const n of out) totalCombo += noteCombo(n);
   return out.length ? { notes: out, totalCombo, patterns: patternIds(notes) } : { notes: [], totalCombo: 0, patterns: {} };

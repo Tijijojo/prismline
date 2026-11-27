@@ -45,7 +45,7 @@ identity (name, palette, prism/light motif) — do NOT copy any existing game's 
 ```js
 // Chart note
 { id, type: 'tap'|'flick'|'hold'|'trace', time /*s*/, lane, width,
-  critical: bool, dir /*flick: 'up'|'left'|'right'*/,
+  critical: bool, dir /*flick: 'up'|'left' (= up-left diagonal)|'right' (= up-right diagonal)*/,
   // hold only: path of points, first = head, last = tail
   hold: [{ time, lane, width, ease:'linear'|'in'|'out' }], tailFlick: bool }
 // Chart

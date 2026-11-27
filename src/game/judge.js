@@ -190,14 +190,21 @@ export function assignWindows(items) {
 /** Number of combo items in a chart (what chart.totalCombo should be). */
 export function countCombo(chart) { return buildItems(chart).items.length; }
 
+function diagOk(ox, oy) {
+  // angle of (ox, oy) from the diagonal (1, 1); must be within 50 deg, and not mostly downward
+  const len = Math.hypot(ox, oy); if (len < 1e-6) return false;
+  return (ox + oy) / (len * Math.SQRT2) >= Math.cos(50 * Math.PI / 180);
+}
 function dirOk(want, sdir, dx, dy) {
   if (!want) return true;
   if (sdir) return sdir === 'any' || sdir === want;
   switch (want) {
     case 'up': return -dy > 0 && Math.abs(dx) <= -dy * TAN60;
     case 'down': return dy > 0 && Math.abs(dx) <= dy * TAN60;
-    case 'left': return -dx > 0 && Math.abs(dy) <= -dx * TAN60;
-    case 'right': return dx > 0 && Math.abs(dy) <= dx * TAN60;
+    // 'left' / 'right' flicks are DIAGONAL: up-left / up-right. Accept strokes within 50 deg of the diagonal
+    // (screen y grows downward, so "up" is -dy).
+    case 'left': return diagOk(-dx, -dy);
+    case 'right': return diagOk(dx, -dy);
     default: return true;
   }
 }
