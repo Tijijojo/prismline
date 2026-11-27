@@ -2900,7 +2900,17 @@ export function renderSong(song, ctx, opts = {}) {
   });
   _renderCache.set(id, p);
   p.catch(() => _renderCache.delete(id));
+  // memory cap: each full song is ~35-40 MB of float audio; mobile Safari kills the tab well before desktop does
+  const cap = MAX_CACHED_SONGS();
+  while (_renderCache.size > cap) {
+    const old = _renderCache.keys().next().value; if (old === id) break;
+    _renderCache.delete(old); const m = SONGS.find((s) => s.id === old); if (m) m.buffer = null;
+  }
   return p;
+}
+function MAX_CACHED_SONGS() {
+  try { if (typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1)) return 2; } catch (_) { /* worker / no DOM */ }
+  return 8;
 }
 const _previewCache = new Map();
 let _previewsWarm = false;

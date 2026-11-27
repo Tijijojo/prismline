@@ -98,6 +98,8 @@ export class AudioEngine {
     this._initP = (async () => {
       const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
       if (!AC) { console.warn('[audio] WebAudio unavailable — running silent clock'); return; }
+      // iOS / iPadOS 16.4+: play through the ring/silent switch like a music app
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) { /* unsupported */ }
       const ctx = this.ctx = new AC({ latencyHint: 'interactive' });
       this.musicGain = ctx.createGain(); this.musicGain.gain.value = MUSIC_GAIN;
       this.sfxGain = ctx.createGain(); this.sfxGain.gain.value = SFX_GAIN;
@@ -139,7 +141,13 @@ export class AudioEngine {
       this._applyBus(0);
       ctx.addEventListener('statechange', () => this._onState());
       this._watchDevices();
-      const unlock = () => { if (ctx.state !== 'running') ctx.resume().catch(() => {}); };
+      // iOS Safari only unlocks WebAudio from inside a user gesture: resume AND start a silent 1-sample buffer.
+      // Also recovers the 'interrupted' state after a phone call / app switch.
+      const unlock = () => {
+        if (ctx.state === 'running') return;
+        ctx.resume().catch(() => {});
+        try { const s = ctx.createBufferSource(); s.buffer = ctx.createBuffer(1, 1, ctx.sampleRate); s.connect(ctx.destination); s.start(0); } catch (_) { /* ok */ }
+      };
       for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, unlock, { capture: true, passive: true });
       try { if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 300))]); } catch { /* needs gesture */ }
     })();

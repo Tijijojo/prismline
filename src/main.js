@@ -34,6 +34,9 @@ const LS = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
 };
 const settings = Object.assign({}, DEFAULT_SETTINGS, LS.get('prismline.settings', {}));
+// tablets / phones (coarse pointer, e.g. iPad): default to medium quality (pixel ratio 1.5) unless the player chose one
+const IS_TOUCH = (() => { try { return matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1; } catch (_) { return false; } })();
+if (IS_TOUCH && !(LS.get('prismline.settings', {}) || {}).quality) settings.quality = 'medium';
 // Approach time (s a note is on screen) for display speed d: 6.2/(1+(d-1)*7/11) -> 1.29 s at the
 // default 7 (was 0.83 s, i.e. ~0.4 s of real read-ahead). Kept proportional to theme's curve so
 // the relative feel of the speed setting is unchanged.

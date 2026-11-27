@@ -30,7 +30,9 @@
   --radius: 14px;
 }
 
-html, body { margin: 0; height: 100%; background: var(--bg0); overflow: hidden; overscroll-behavior: none; }
+html, body { margin: 0; height: 100%; background: var(--bg0); overflow: hidden; overscroll-behavior: none;
+  -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; -webkit-text-size-adjust: 100%; }
+html { position: fixed; inset: 0; }
 #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 
 #ui {
